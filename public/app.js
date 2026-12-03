@@ -46,6 +46,7 @@
         room = m.room; game = m.game;
         if (room) history.replaceState(null, '', `/room/${room.code}`);
         syncModal();
+        reveal.check(game);
         render();
         alerts.check(game);
       } else if (m.t === 'error') toast(m.msg);
@@ -190,6 +191,8 @@
       ], { duration: 700, easing: 'ease-out' });
     }
     function banner(title, sub) {
+      const wait = reveal.remaining();
+      if (wait) return setTimeout(() => banner(title, sub), wait);
       const b = document.createElement('div');
       b.className = 'banner';
       b.innerHTML = `<div>${esc(title)}</div>${sub ? `<small>${esc(sub)}</small>` : ''}`;
@@ -322,6 +325,7 @@
       urgent: () => notes([[880, .16], [880, .16], [1175, .35]], 'square'), // counter, choice, fight: three quick beeps
       bell: () => notes([[523, .3], [659, .3], [784, .6]]),             // game over
     };
+    const tick = (n) => n ? notes([[440, .12, .18]], 'square') : notes([[880, .35, .2], [1320, .5, .16]]);
 
     function need(g) {
       if (!g || !myId) return null;
@@ -357,9 +361,67 @@
     }
     return {
       check,
+      tick,
       get muted() { return muted; },
       toggle() { muted = !muted; localStorage.setItem('cd_muted', muted ? '1' : '0'); if (!muted) SOUNDS.turn(); },
     };
+  })();
+
+  // ------------------------------------------------------------ event reveal
+  // A newly revealed global Event gets a 3-2-1 countdown, then the card is
+  // shown over the table for 2 seconds. Click anywhere to skip.
+  const reveal = (() => {
+    let seen = undefined, timers = [], el = null, endsAt = 0;
+    const STEP = 700, SHOW = 2000;
+    function clear() { timers.forEach(clearTimeout); timers = []; endsAt = 0; if (el) { el.remove(); el = null; } }
+    function show(card) {
+      clear();
+      endsAt = Date.now() + 3 * STEP + SHOW + 300;
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el = document.createElement('div');
+      el.className = 'reveal';
+      el.setAttribute('role', 'alert');
+      el.innerHTML = `<div class="reveal-label">Global event</div><div class="reveal-stage"></div><div class="reveal-skip">Click to skip</div>`;
+      el.onclick = clear;
+      document.body.appendChild(el);
+      const stage = el.querySelector('.reveal-stage');
+      [3, 2, 1].forEach((n, i) => timers.push(setTimeout(() => {
+        stage.innerHTML = `<div class="reveal-num">${n}</div>`;
+        alerts.tick(n);
+        if (!reduced) stage.firstChild.animate([
+          { transform: 'scale(1.9)', opacity: .3 }, { transform: 'scale(1)', opacity: 1, offset: .25 },
+          { transform: 'scale(1)', opacity: 1, offset: .8 }, { transform: 'scale(.85)', opacity: 0 },
+        ], { duration: STEP, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'both' });
+      }, i * STEP)));
+      timers.push(setTimeout(() => {
+        const d = CARDS[card.id];
+        stage.innerHTML = `${cardHTML(card, { size: 'lg', extra: 'reveal-card', attrs: 'tabindex="-1"' })}<p class="reveal-text">${esc(d.name)}${d.sub ? ' — ' + esc(d.sub) : ''}</p>`;
+        alerts.tick(0);
+        if (!reduced) stage.querySelector('.card').animate([
+          { transform: 'perspective(800px) rotateY(180deg) scale(.6)', filter: 'brightness(.3)' },
+          { transform: 'perspective(800px) rotateY(90deg) scale(.9)', filter: 'brightness(.5)', offset: .4 },
+          { transform: 'perspective(800px) rotateY(0) scale(1.06)', filter: 'none', offset: .75 },
+          { transform: 'none' },
+        ], { duration: 650, easing: 'cubic-bezier(.2,.8,.25,1)' });
+      }, 3 * STEP));
+      timers.push(setTimeout(() => {
+        if (!el) return;
+        const e = el;
+        if (reduced) return clear();
+        e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).onfinish = () => { if (el === e) clear(); };
+      }, 3 * STEP + SHOW));
+    }
+    function check(g) {
+      if (!g) { seen = undefined; return; }
+      // an event that nobody can counter resolves at once and is only visible as lastEvent
+      const ev = g.currentEvent || g.lastEvent;
+      const uid = ev ? ev.uid : null;
+      // first view after joining or reloading: don't replay an old event
+      if (seen === undefined) { seen = uid; return; }
+      if (uid && uid !== seen) show(ev);
+      seen = uid;
+    }
+    return { check, remaining: () => Math.max(0, endsAt - Date.now()) };
   })();
 
   // ------------------------------------------------------------ render
@@ -469,21 +531,22 @@
         <section class="opps" aria-label="Other players">${opps.map(p => oppHTML(p)).join('')}</section>
         <section class="center">
           <div class="pile" data-pile="deck"><div class="back mixed">Mixed deck</div>${game.deckCount} cards</div>
-          <div class="pile" data-pile="discard">${game.topDiscard ? cardHTML(game.topDiscard, { size: 'sm', attrs: `tabindex="-1" data-uid="${game.topDiscard.uid}"` }) : '<div class="back empty">Discard</div>'}<div>Discard (${game.discardCount})</div></div>
-          <div class="pile" data-pile="event">${(game.currentEvent || game.lastEvent) ? cardHTML(game.currentEvent || game.lastEvent, { size: 'sm', attrs: `tabindex="-1" data-ev="${(game.currentEvent || game.lastEvent).uid}"` }) : '<div class="back event">Event deck</div>'}<div>${game.currentEvent ? 'Event now' : game.lastEvent ? 'Last event' : 'Events'} · ${game.eventDeckCount} left</div></div>
+          <div class="pile" data-pile="discard">${game.topDiscard ? cardHTML(game.topDiscard, { size: 'sm', attrs: `data-uid="${game.topDiscard.uid}" data-view="discard"` }) : '<div class="back empty">Discard</div>'}<div>Discard (${game.discardCount})</div></div>
+          <div class="pile" data-pile="event">${(game.currentEvent || game.lastEvent) ? cardHTML(game.currentEvent || game.lastEvent, { size: 'sm', attrs: `data-ev="${(game.currentEvent || game.lastEvent).uid}" data-view="event"` }) : '<div class="back event">Event deck</div>'}<div>${game.currentEvent ? 'Event now' : game.lastEvent ? 'Last event' : 'Events'} · ${game.eventDeckCount} left</div></div>
           <div class="prompt">${promptHTML()}</div>
         </section>
         <aside class="log" aria-label="Game log"><h2>What happened</h2><ol>${[...game.log].reverse().map(l => `<li><span class="r">R${l.r}</span>${esc(l.msg)}</li>`).join('')}</ol></aside>
         ${mine ? `<section class="mine ${game.current === myId ? 'turn' : ''}" data-pid="${myId}" aria-label="Your dhaba">
           <div class="mine-head"><h2>${esc(mine.name)}${mine.eliminated ? ' (bankrupt)' : ''}</h2><div class="stats">${statsHTML(mine)}</div>${statusChips(mine)}</div>
           <div class="zone-label">Your active attractions</div>
-          <div class="actives">${mine.active.length ? mine.active.map(a => cardHTML(a, { size: 'sm', attrs: `tabindex="-1" data-uid="${a.uid}"`, stamp: activeStamp(a) })).join('') : '<span class="small" style="color:#cfe0db">None yet. Play an Attraction card to bring in customers.</span>'}</div>
+          <div class="actives">${mine.active.length ? mine.active.map(a => cardHTML(a, { size: 'sm', attrs: `data-uid="${a.uid}" data-view="${myId}|${a.uid}"`, stamp: activeStamp(a) })).join('') : '<span class="small" style="color:#cfe0db">None yet. Play an Attraction card to bring in customers.</span>'}</div>
           <div class="zone-label">Your hand (${game.me.hand.length})</div>
           <div class="hand">${game.me.hand.map(c => cardHTML(c, { extra: playable(c) ? '' : 'dim', attrs: `data-uid="${c.uid}"` })).join('')}</div>
         </section>` : ''}
       </div>
       ${game.status === 'finished' ? '' : ''}`;
     app.querySelectorAll('.hand .card').forEach(b => b.onclick = () => openCard(b.dataset.uid));
+    app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => viewCard(b.dataset.view));
     bindPrompt();
     anim.play(app, before);
   }
@@ -498,7 +561,7 @@
     return `<article class="pp ${game.current === p.id ? 'turn' : ''} ${p.eliminated ? 'out' : ''}" data-pid="${p.id}">
       <div class="pp-head"><span class="dot ${conn && conn.connected ? 'on' : ''}"></span>${esc(p.name)}${p.eliminated ? ' (bankrupt)' : ''}<span class="small" data-handcount style="margin-left:auto;color:#cfe0db">🂠 ${p.handCount}</span></div>
       <div class="stats">${statsHTML(p)}</div>
-      <div class="minis">${p.active.map(a => `<span class="mini bg-${CARDS[a.id].color}" data-uid="${a.uid}" style="background:var(--bg)" title="${esc(CARDS[a.id].text)}">${ART[a.id] || ''} ${esc(CARDS[a.id].name)}</span>`).join('')}</div>
+      <div class="minis">${p.active.map(a => `<button class="mini bg-${CARDS[a.id].color}" data-uid="${a.uid}" data-view="${p.id}|${a.uid}" style="background:var(--bg)" aria-label="View ${esc(CARDS[a.id].name)}">${ART[a.id] || ''} ${esc(CARDS[a.id].name)}</button>`).join('')}</div>
       <div style="margin-top:6px">${statusChips(p)}</div></article>`;
   }
 
@@ -593,20 +656,51 @@
     openModal({ kind: 'play', uid, target: null, targets: [], cards: [], picks: {}, view: !playable(c) });
   }
 
+  // Look at any face-up card on the table in full size.
+  function viewCard(ref) {
+    let card = null, owner = null;
+    if (ref === 'discard') card = game.topDiscard;
+    else if (ref === 'event') card = game.currentEvent || game.lastEvent;
+    else {
+      const [pid, uid] = ref.split('|');
+      owner = P(pid);
+      card = owner && owner.active.find(a => a.uid === uid);
+    }
+    if (card) openModal({ kind: 'view', card, owner: owner && owner.id, ref });
+  }
+  function modalView() {
+    const c = modal.card, d = CARDS[c.id];
+    const owner = modal.owner ? P(modal.owner) : null;
+    const whose = owner ? (owner.id === myId ? 'Your' : `${esc(owner.name)}'s`) : '';
+    const heading = owner ? `${whose} ${esc(d.name)}`
+      : modal.ref === 'discard' ? 'Top of the discard pile'
+      : game.currentEvent ? 'Event now' : 'Last event';
+    let note = '';
+    if (owner && d.type === 'attraction') {
+      note = c.playedRound === game.round ? 'Played this round. Its customers arrive at the start of the owner\'s next turn.'
+        : d.payOnce ? 'Paid once. No upkeep.'
+        : `Upkeep: ${c.upkeep} coins at the start of each of the owner's turns${c.chefRival ? ' (doubled by Chef Joins Rivals)' : ''}.`;
+    }
+    return `<h2>${heading}</h2>
+      <div class="view-card">${cardHTML(c, { size: 'lg', attrs: 'tabindex="-1"' })}</div>
+      ${note ? `<p class="small view-note">${note}</p>` : ''}
+      <div class="actions-row"><button class="primary" data-m="cancel">Close</button></div>`;
+  }
+
   function renderModal() {
     const box = $('#modal-box');
     if (!modal || !game) { $('#modal').hidden = true; return; }
     $('#modal').hidden = false;
-    const fn = { play: modalPlay, upkeep: modalUpkeep, counter: modalCounter, choice: modalChoice, phadda: modalPhadda, reset: modalReset }[modal.kind];
+    const fn = { play: modalPlay, upkeep: modalUpkeep, counter: modalCounter, choice: modalChoice, phadda: modalPhadda, reset: modalReset, view: modalView }[modal.kind];
     box.innerHTML = fn();
     box.querySelectorAll('[data-m]').forEach(b => b.onclick = () => onModal(b.dataset.m, b.dataset.v, b));
     const first = box.querySelector('.primary:not(:disabled), button');
     if (first && !box.contains(document.activeElement)) first.focus();
   }
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modal && ['play', 'reset'].includes(modal.kind)) closeModal();
+    if (e.key === 'Escape' && modal && ['play', 'reset', 'view'].includes(modal.kind)) closeModal();
   });
-  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && modal && ['play', 'reset'].includes(modal.kind)) closeModal(); });
+  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && modal && ['play', 'reset', 'view'].includes(modal.kind)) closeModal(); });
 
   function modalReset() {
     return `<h2>Reset your hand?</h2><p>Discard your whole hand and draw 5 new cards. You can only do this once per game, and you can't play a card this turn.</p>
@@ -754,7 +848,7 @@
     if (m === 'counterSkip') { act({ type: 'counter', uid: null }); return; }
     if (m === 'choose') { act({ type: 'choose', option: v }); return; }
     if (m === 'fight') { act({ type: 'phadda', option: v }); return; }
-    if (modal.kind !== 'play') return;
+    if (!modal || modal.kind !== 'play') return;
     const c = game.me.hand.find(x => x.uid === modal.uid);
     const d = CARDS[c.id];
     if (m === 'pick') {

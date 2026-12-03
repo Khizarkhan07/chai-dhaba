@@ -235,3 +235,25 @@ h1, h2, h3 { font-family: var(--title); font-weight: 400; margin: 0; letter-spac
 
 .sound-btn { font-size: 13px; padding: .3em .7em; box-shadow: 0 2px 0 var(--ink); background: rgba(255,255,255,.92); }
 .sound-btn[aria-pressed="false"] { background: rgba(255,255,255,.55); }
+
+/* ------------------------------------------------ card pop-up */
+button.mini { font: inherit; font-size: 11px; font-weight: 700; color: #fff; border: 2px solid var(--ink); border-radius: 6px; padding: 1px 6px; box-shadow: 0 2px 0 var(--ink); cursor: zoom-in; }
+button.mini:hover, button.mini:focus-visible { transform: translateY(-1px); filter: brightness(1.1); }
+.actives .card, .pile .card { cursor: zoom-in; }
+.actives .card:hover, .pile .card:hover { transform: translateY(-4px); }
+.view-card { display: grid; place-items: center; margin: 6px 0 4px; }
+.view-note { text-align: center; margin: 10px 0 0; }
+
+/* ------------------------------------------------ event reveal */
+.reveal {
+  position: fixed; inset: 0; z-index: 80; cursor: pointer;
+  background: radial-gradient(circle at 50% 45%, #2b3f9e, #0a1433 60%, #050a1c);
+  display: grid; grid-template-rows: auto 1fr auto; place-items: center; padding: 6vh 16px;
+}
+.reveal-label { font-family: var(--title); font-size: clamp(18px, 3vw, 26px); color: var(--gold); text-shadow: 3px 3px 0 var(--ink); }
+.reveal-stage { display: grid; place-items: center; gap: 14px; }
+.reveal-num { font-family: var(--title); font-size: clamp(120px, 26vw, 240px); line-height: 1; color: #fff; text-shadow: 8px 8px 0 var(--ink); }
+.reveal .card.lg { width: min(300px, 70vw); height: min(428px, 100vw); box-shadow: 0 0 0 4px var(--gold), 0 0 60px 10px rgba(242, 181, 58, .55); }
+.reveal .card.lg .text { font-size: 15px; }
+.reveal-text { margin: 0; font-family: var(--title); font-size: clamp(18px, 3vw, 28px); text-align: center; text-shadow: 3px 3px 0 var(--ink); }
+.reveal-skip { font-size: 13px; color: rgba(255,255,255,.6); }
