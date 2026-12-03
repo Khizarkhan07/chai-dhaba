@@ -1,0 +1,14 @@
+{
+  "name": "chai-dhaba-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chai Dhaba Online - multiplayer browser version of the Chai Dhaba card game",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
