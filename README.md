@@ -1,3 +1,13 @@
+---
+title: Chai Dhaba Online
+emoji: ☕
+colorFrom: yellow
+colorTo: green
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Chai Dhaba Online
 
 Multiplayer browser version of the Chai Dhaba card game. 3–5 players, private rooms, no accounts.
