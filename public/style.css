@@ -257,3 +257,9 @@ button.mini:hover, button.mini:focus-visible { transform: translateY(-1px); filt
 .reveal .card.lg .text { font-size: 15px; }
 .reveal-text { margin: 0; font-family: var(--title); font-size: clamp(18px, 3vw, 28px); text-align: center; text-shadow: 3px 3px 0 var(--ink); }
 .reveal-skip { font-size: 13px; color: rgba(255,255,255,.6); }
+
+/* ------------------------------------------------ leave / end game */
+.bar-actions { display: inline-flex; gap: 8px; }
+.bar-btn { font-size: 13px; padding: .3em .7em; box-shadow: 0 2px 0 var(--ink); background: rgba(255,255,255,.92); }
+.bar-btn.danger { background: #ffd8d4; }
+button.primary.danger { background: var(--c-red); color: #fff; }

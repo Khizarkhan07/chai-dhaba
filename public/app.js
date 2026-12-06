@@ -45,6 +45,7 @@
       } else if (m.t === 'room') {
         room = m.room; game = m.game;
         if (room) history.replaceState(null, '', `/room/${room.code}`);
+        else if (location.pathname !== '/') history.replaceState(null, '', '/');
         syncModal();
         reveal.check(game);
         render();
@@ -525,6 +526,7 @@
           <span>Round <b>${game.round}</b></span>
           <div class="phases" aria-label="Turn phases">${phases.map(([k, l]) => `<span class="${game.phase === k ? 'on' : ''}">${l}</span>`).join('')}</div>
           <div class="effects">${game.finalRound ? '<span class="effect final">Final round</span>' : ''}${effects}</div>
+          ${game.status === 'playing' ? `<span class="bar-actions">${room.hostId === myId ? '<button class="bar-btn danger" data-do="askEnd">End game</button>' : ''}<button class="bar-btn" data-do="askLeave">Leave game</button></span>` : ''}
           <button class="sound-btn" data-do="mute" aria-pressed="${!alerts.muted}" title="${alerts.muted ? 'Sound alerts are off' : 'Sound alerts are on'}">${alerts.muted ? '🔇 Sound off' : '🔔 Sound on'}</button>
           <div class="pool" data-pool title="Customers left in the central pool"><span>Customer pool <b>${game.pool}</b>/${game.initialPool}</span><span class="pool-meter"><i style="width:${poolPct}%"></i></span></div>
         </header>
@@ -559,7 +561,7 @@
   function oppHTML(p) {
     const conn = room.players.find(x => x.id === p.id);
     return `<article class="pp ${game.current === p.id ? 'turn' : ''} ${p.eliminated ? 'out' : ''}" data-pid="${p.id}">
-      <div class="pp-head"><span class="dot ${conn && conn.connected ? 'on' : ''}"></span>${esc(p.name)}${p.eliminated ? ' (bankrupt)' : ''}<span class="small" data-handcount style="margin-left:auto;color:#cfe0db">🂠 ${p.handCount}</span></div>
+      <div class="pp-head"><span class="dot ${conn && conn.connected ? 'on' : ''}"></span>${esc(p.name)}${p.left ? ' (left)' : p.eliminated ? ' (bankrupt)' : ''}<span class="small" data-handcount style="margin-left:auto;color:#cfe0db">🂠 ${p.handCount}</span></div>
       <div class="stats">${statsHTML(p)}</div>
       <div class="minis">${p.active.map(a => `<button class="mini bg-${CARDS[a.id].color}" data-uid="${a.uid}" data-view="${p.id}|${a.uid}" style="background:var(--bg)" aria-label="View ${esc(CARDS[a.id].name)}">${ART[a.id] || ''} ${esc(CARDS[a.id].name)}</button>`).join('')}</div>
       <div style="margin-top:6px">${statusChips(p)}</div></article>`;
@@ -612,7 +614,7 @@
     return `<div class="results"><h2>${r.winners.length ? (r.winners.includes(myId) ? 'You win! 🏆' : `${esc(r.winners.map(nameOf).join(' & '))} wins! 🏆`) : 'Game over'}</h2>
       <p>${esc(r.reason)}${r.tiebreak ? ' ' + esc(r.tiebreak) : ''}</p>
       <table><tr><th>Dhaba</th><th>Customers</th><th>Coins</th></tr>
-      ${r.standings.map(s => `<tr class="${r.winners.includes(s.id) ? 'win' : ''}"><td>${esc(s.name)}${s.eliminated ? ' (bankrupt)' : ''}</td><td>${s.customers}</td><td>${s.coins}</td></tr>`).join('')}</table>
+      ${r.standings.map(s => `<tr class="${r.winners.includes(s.id) ? 'win' : ''}"><td>${esc(s.name)}${s.left ? ' (left)' : s.eliminated ? ' (bankrupt)' : ''}</td><td>${s.customers}</td><td>${s.coins}</td></tr>`).join('')}</table>
       ${room.hostId === myId ? '<button class="primary" data-do="again">Back to lobby</button>' : ''}
       <button data-do="home">New room</button></div>`;
   }
@@ -620,6 +622,8 @@
     document.querySelectorAll('[data-do]').forEach(b => b.onclick = () => {
       const d = b.dataset.do;
       if (d === 'mute') { alerts.toggle(); return render(); }
+      if (d === 'askLeave') return openModal({ kind: 'leave' });
+      if (d === 'askEnd') return openModal({ kind: 'endGame' });
       if (d === 'pass') act({ type: 'pass' });
       if (d === 'reset') openModal({ kind: 'reset' });
       if (d === 'hire') act({ type: 'hire' });
@@ -648,6 +652,7 @@
     if (modal && ['upkeep', 'counter', 'choice', 'phadda'].includes(modal.kind)) closeModal();
     if (modal && modal.kind === 'play' && (!isMyTurn() || game.phase !== 'play' || !game.me.hand.some(c => c.uid === modal.uid))) closeModal();
     if (modal && modal.kind === 'reset' && (!isMyTurn() || game.phase !== 'play')) closeModal();
+    if (modal && ['leave', 'endGame'].includes(modal.kind) && game.status !== 'playing') closeModal();
   }
 
   function openCard(uid) {
@@ -691,17 +696,29 @@
     const box = $('#modal-box');
     if (!modal || !game) { $('#modal').hidden = true; return; }
     $('#modal').hidden = false;
-    const fn = { play: modalPlay, upkeep: modalUpkeep, counter: modalCounter, choice: modalChoice, phadda: modalPhadda, reset: modalReset, view: modalView }[modal.kind];
+    const fn = { play: modalPlay, upkeep: modalUpkeep, counter: modalCounter, choice: modalChoice, phadda: modalPhadda, reset: modalReset, view: modalView, leave: modalLeave, endGame: modalEndGame }[modal.kind];
     box.innerHTML = fn();
     box.querySelectorAll('[data-m]').forEach(b => b.onclick = () => onModal(b.dataset.m, b.dataset.v, b));
     const first = box.querySelector('.primary:not(:disabled), button');
     if (first && !box.contains(document.activeElement)) first.focus();
   }
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modal && ['play', 'reset', 'view'].includes(modal.kind)) closeModal();
+    if (e.key === 'Escape' && modal && ['play', 'reset', 'view', 'leave', 'endGame'].includes(modal.kind)) closeModal();
   });
-  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && modal && ['play', 'reset', 'view'].includes(modal.kind)) closeModal(); });
+  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && modal && ['play', 'reset', 'view', 'leave', 'endGame'].includes(modal.kind)) closeModal(); });
 
+  function modalLeave() {
+    const out = me() && me().eliminated;
+    return `<h2>Leave this game?</h2>
+      <p>${out ? 'You are already out of this game. Leaving takes you back to the start screen.'
+        : 'You will be out of the game for good. Your customers are discarded and your cards go to the discard pile. The others keep playing without you.'}</p>
+      <div class="actions-row"><button data-m="cancel">Stay</button><button class="primary danger" data-m="doLeave">Leave game</button></div>`;
+  }
+  function modalEndGame() {
+    return `<h2>End the game for everyone?</h2>
+      <p>The game stops now and everyone sees the final results. The dhaba with the most customers wins, with coins breaking ties.</p>
+      <div class="actions-row"><button data-m="cancel">Keep playing</button><button class="primary danger" data-m="doEnd">End game</button></div>`;
+  }
   function modalReset() {
     return `<h2>Reset your hand?</h2><p>Discard your whole hand and draw 5 new cards. You can only do this once per game, and you can't play a card this turn.</p>
       <div class="actions-row"><button data-m="cancel">Keep my hand</button><button class="primary" data-m="doReset">Reset hand</button></div>`;
@@ -842,6 +859,8 @@
   function onModal(m, v, el) {
     if (m === 'cancel') return closeModal();
     if (m === 'doReset') { closeModal(); return act({ type: 'reset' }); }
+    if (m === 'doLeave') { closeModal(); send({ t: 'leave' }); return; }
+    if (m === 'doEnd') { closeModal(); send({ t: 'endGame' }); return; }
     if (m === 'up') { const [uid, ch] = v.split('|'); modal.choices[uid] = ch; return renderModal(); }
     if (m === 'upkeepGo') { act({ type: 'upkeep', choices: modal.choices }); return; }
     if (m === 'counterPlay') { act({ type: 'counter', uid: v }); return; }

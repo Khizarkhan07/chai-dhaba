@@ -373,8 +373,10 @@ function runQueue(st) {
   const c = st.cont;
   st.cont = null;
   if (checkGameOver(st)) return;
-  if (c === 'hire') toHire(st);
-  else if (c === 'nextRound') startNextRound(st);
+  if (c === 'hire') {
+    if (st.players[currentId(st)].eliminated) return nextTurn(st);
+    toHire(st);
+  } else if (c === 'nextRound') startNextRound(st);
 }
 
 function startNextRound(st) {
@@ -401,9 +403,50 @@ function finishGame(st, reason) {
     tiebreak: tieOnCustomers ? (winners.length > 1 ? 'Tied on customers and coins: shared win.' : 'Tied on customers; most coins wins.') : null,
     standings: st.order.map(id => st.players[id])
       .sort((a, b) => (a.eliminated - b.eliminated) || b.customers - a.customers || b.coins - a.coins)
-      .map(p => ({ id: p.id, name: p.name, customers: p.customers, coins: p.coins, eliminated: p.eliminated })),
+      .map(p => ({ id: p.id, name: p.name, customers: p.customers, coins: p.coins, eliminated: p.eliminated, left: !!p.left })),
   };
   log(st, `🏆 Game over: ${reason} Winner: ${winners.map(id => st.players[id].name).join(' & ') || 'nobody'}.`);
+}
+
+// ---------------------------------------------------------------- leaving
+// A player who leaves is out of the game like a bankrupt player: customers
+// discarded (not returned to the pool), cards to the discard pile, waiters
+// back to the supply. Any decision that was waiting on them is dropped.
+function leaveGame(st, pid) {
+  if (st.status !== 'playing') return;
+  const p = st.players[pid];
+  if (!p || p.eliminated) return;
+  const wasCurrent = currentId(st) === pid;
+  p.eliminated = true; p.left = true;
+  st.discardedCustomers += p.customers;
+  p.customers = 0; p.coins = 0;
+  st.discard.push(...p.hand, ...p.active.map(a => a.inst));
+  p.hand = []; p.active = [];
+  st.waiterSupply += p.waiters.length;
+  p.waiters = [];
+  log(st, `🚪 ${p.name} left the game. Their customers are discarded and their cards go to the discard pile.`);
+  if (checkGameOver(st)) return;
+
+  const pend = st.pending;
+  if (pend) {
+    if (pend.type === 'counter') {
+      if (pend.waiting.includes(pid) && !pend.responded.includes(pid)) pend.responded.push(pid);
+      if (pend.responded.length >= pend.waiting.length) applyEvent(st, pend.exempt);
+      return;
+    }
+    if (pend.type === 'upkeep' && pend.playerId === pid) return nextTurn(st);
+    if ((pend.type === 'choice' && pend.playerId === pid) || (pend.type === 'phadda' && (pend.a === pid || pend.b === pid))) {
+      if (pend.type === 'phadda') log(st, `The fight ends because ${p.name} left.`);
+      return runQueue(st);
+    }
+    return; // someone else is deciding; the turn moves on once they finish
+  }
+  if (wasCurrent) nextTurn(st);
+}
+
+function endByHost(st, hostName) {
+  if (st.status !== 'playing') return;
+  finishGame(st, `${hostName} (host) ended the game early.`);
 }
 
 // ---------------------------------------------------------------- actions
@@ -809,7 +852,7 @@ function viewFor(st, pid) {
       waitersOnLeave: p.waiters.filter(w => w.leaveUntil >= st.round).length,
       handCount: p.hand.length,
       active: p.active.map(a => ({ ...cardView(a.inst), playedRound: a.playedRound, chefRival: !!a.chefRival, paidDouble: !!a.paidDouble, upkeep: def(a.inst).payOnce ? 0 : upkeepCost(st, a) })),
-      resetUsed: p.resetUsed, eliminated: p.eliminated, skipTurns: p.skipTurns,
+      resetUsed: p.resetUsed, eliminated: p.eliminated, left: !!p.left, skipTurns: p.skipTurns,
       noCustomersUntil: p.noCustomersUntil, eggBanUntil: p.eggBanUntil,
       recipeGains: (p.recipeGainsByRound[st.round] || 0) + (p.recipeGainsByRound[st.round - 1] || 0),
       resignable: waiterResignable(p),
@@ -849,4 +892,4 @@ function viewFor(st, pid) {
   };
 }
 
-module.exports = { RULES, GameError, createGame, act, viewFor, _internal: { addCustomers, activeCapacity, currentId, endRound, applyEvent } };
+module.exports = { RULES, GameError, createGame, act, viewFor, leaveGame, endByHost, _internal: { addCustomers, activeCapacity, currentId, endRound, applyEvent } };

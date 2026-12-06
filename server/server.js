@@ -186,9 +186,28 @@ wss.on('connection', (ws) => {
       case 'leave': {
         const r = roomOf(pid);
         if (!r) return;
-        if (r.status === 'playing') throw new engine.GameError('You cannot leave a game in progress.');
+        if (r.status === 'playing' && r.game) {
+          const next = structuredClone(r.game);
+          engine.leaveGame(next, pid);
+          next.version = r.game.version + 1;
+          r.game = next;
+          if (r.game.status === 'finished') r.status = 'finished';
+          r.lastActivity = Date.now();
+        }
         leaveRoom(r, pid);
-        sendRoom(ws, pid); save();
+        for (const w of sockets.get(pid) || []) sendRoom(w, pid);
+        save();
+        return;
+      }
+      case 'endGame': {
+        const r = roomOf(pid);
+        if (!r || r.hostId !== pid) throw new engine.GameError('Only the host can end the game.');
+        if (r.status !== 'playing' || !r.game) throw new engine.GameError('There is no game in progress.');
+        const next = structuredClone(r.game);
+        engine.endByHost(next, (r.players.find(p => p.id === pid) || {}).name || 'The host');
+        next.version = r.game.version + 1;
+        r.game = next; r.status = 'finished'; r.lastActivity = Date.now();
+        broadcast(r); save();
         return;
       }
       case 'kick': {

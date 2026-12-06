@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGame, act, viewFor, GameError, RULES } = require('../server/engine');
+const { createGame, act, viewFor, GameError, RULES, leaveGame, endByHost } = require('../server/engine');
 const { MIXED_DECK, EVENT_DECK, CARDS } = require('../server/cards');
 
 const P = (n) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}` }));
@@ -336,3 +336,94 @@ function randomStep(st) {
   }
   throw new Error(`stuck in phase ${st.phase}`);
 }
+
+// ---------------------------------------------------------------- leaving and ending
+test('leaving on your own turn: out like bankruptcy, turn passes on', () => {
+  const st = createGame(P(3), { rng: noShuffle });
+  const a = cur(st);
+  st.players[a].customers = 3; st.pool -= 3;
+  const handSize = st.players[a].hand.length;
+  const discardBefore = st.discard.length;
+  leaveGame(st, a);
+  const p = st.players[a];
+  assert.equal(p.eliminated, true); assert.equal(p.left, true);
+  assert.equal(p.customers, 0); assert.equal(st.discardedCustomers, 3, 'customers do not go back to the pool');
+  assert.equal(st.discard.length, discardBefore + handSize);
+  assert.notEqual(cur(st), a, 'next player is up');
+  assert.equal(st.status, 'playing');
+  invariants(st);
+  assert.throws(() => act(st, a, { type: 'pass' }), /out of the game/);
+});
+
+test('leaving while paying upkeep, or while others wait on you, never stalls the game', () => {
+  const st = createGame(P(3), { rng: noShuffle, eventDeck: ['staff_raise'] });
+  const a = cur(st);
+  act(st, a, { type: 'play', uid: give(st, a, 'ludo_star').uid });
+  act(st, a, { type: 'endTurn' });
+  finishTurn(st); finishTurn(st);
+  assert.equal(st.pending.type, 'upkeep');
+  leaveGame(st, a);
+  assert.equal(st.pending, null);
+  assert.equal(st.phase, 'play', 'the next player has drawn and can play');
+  assert.notEqual(cur(st), a);
+  invariants(st);
+});
+
+test('leaving during an event counter window lets the event resolve', () => {
+  const st = createGame(P(3), { rng: noShuffle, eventDeck: ['lockdown'] });
+  const [x, y] = st.order;
+  give(st, y, 'bribe');
+  finishTurn_noDecline(st, cur(st));
+  finishTurn_noDecline(st, cur(st));
+  finishTurn_noDecline(st, cur(st));
+  assert.equal(st.pending.type, 'counter');
+  assert.ok(st.pending.waiting.includes(y));
+  leaveGame(st, y);
+  if (st.pending && st.pending.type === 'counter') declineCounters(st);
+  assert.equal(st.round, 2, 'event resolved and the next round started');
+  void x;
+  invariants(st);
+});
+
+test('leaving mid-fight ends the fight and play continues', () => {
+  const st = createGame(P(3), { rng: noShuffle });
+  const a = cur(st);
+  const [, b, c] = st.order;
+  act(st, a, { type: 'play', uid: give(st, a, 'phadda').uid, targets: [b, c] });
+  assert.equal(st.pending.type, 'phadda');
+  leaveGame(st, st.pending.turnOf);
+  assert.equal(st.pending, null);
+  assert.equal(st.phase, 'hire', 'the player who started the fight finishes their turn');
+  invariants(st);
+});
+
+test('when only one dhaba is left the game ends; host can end a game early', () => {
+  const st = createGame(P(3), { rng: noShuffle });
+  leaveGame(st, st.order[1]);
+  leaveGame(st, st.order[2]);
+  assert.equal(st.status, 'finished');
+  assert.deepEqual(st.result.winners, [st.order[0]]);
+  assert.ok(st.result.standings.find(s => s.id === st.order[1]).left);
+
+  const st2 = createGame(P(4), { rng: noShuffle });
+  st2.players[st2.order[2]].customers = 4; st2.pool -= 4;
+  endByHost(st2, 'P0');
+  assert.equal(st2.status, 'finished');
+  assert.match(st2.result.reason, /P0 \(host\) ended the game early/);
+  assert.deepEqual(st2.result.winners, [st2.order[2]]);
+});
+
+test('random games with players leaving at random moments keep invariants', () => {
+  for (let g = 0; g < 30; g++) {
+    const st = createGame(P(3 + (g % 3)));
+    let steps = 0;
+    while (st.status === 'playing' && steps++ < 4000) {
+      if (Math.random() < 0.004) {
+        const alive = st.order.filter(id => !st.players[id].eliminated);
+        leaveGame(st, alive[Math.floor(Math.random() * alive.length)]);
+      } else randomStep(st);
+      invariants(st);
+    }
+    assert.equal(st.status, 'finished', 'game reached an end');
+  }
+});
